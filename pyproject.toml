@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "football-through-data"
+version = "0.2.0"
+description = "Football Through Data: A local-first DuckDB analytics warehouse and Dixon-Coles Poisson engine by Ed Lo"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "Ed Lo" }
+]
+keywords = [
+    "football",
+    "soccer",
+    "analytics",
+    "bayesian",
+    "duckdb",
+    "dixon-coles",
+    "sports-betting",
+    "scouting",
+    "monte-carlo"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Mathematics"
+]
+dependencies = [
+    "duckdb>=1.1.0",
+    "pandas>=2.2.0",
+    "pyarrow>=17.0.0",
+    "requests>=2.31.0",
+    "scipy>=1.13.0",
+    "numpy>=1.26.0",
+    "pymc>=5.16.0",
+    "arviz>=0.19.0",
+    "streamlit>=1.38.0",
+    "plotly>=5.22.0",
+    "matplotlib>=3.8.0",
+    "seaborn>=0.13.0"
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-cov"
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

@@ -1,0 +1,27 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.ipynb_checkpoints
+
+# Data & DuckDB
+*.duckdb
+*.duckdb.wal
+data/raw/
+data/processed/
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+
+# Environment & OS
+.env
+.env*
+*.env
+.DS_Store
+
+# Private Archive & Scratch Files
+.archive/
+.agents/
