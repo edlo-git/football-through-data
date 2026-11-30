@@ -34,20 +34,25 @@ def compute_score_matrix(
     max_goals: int = 9
 ) -> np.ndarray:
     """
-    Constructs the normalized (max_goals x max_goals) scoreline probability matrix.
+    Constructs the normalized (max_goals x max_goals) scoreline probability matrix
+    using vectorized Poisson PMFs and the Dixon-Coles low-score tau adjustment.
     """
-    matrix = np.zeros((max_goals, max_goals))
-    for h in range(max_goals):
-        for a in range(max_goals):
-            p_indep = poisson.pmf(h, lh) * poisson.pmf(a, la)
-            tau = dixon_coles_tau(h, a, lh, la, rho=rho)
-            matrix[h, a] = max(0.0, p_indep * tau)
-            
+    goals = np.arange(max_goals)
+    matrix = np.outer(poisson.pmf(goals, lh), poisson.pmf(goals, la))
+
+    if max_goals >= 2:
+        matrix[0, 0] *= max(0.0, dixon_coles_tau(0, 0, lh, la, rho=rho))
+        matrix[0, 1] *= max(0.0, dixon_coles_tau(0, 1, lh, la, rho=rho))
+        matrix[1, 0] *= max(0.0, dixon_coles_tau(1, 0, lh, la, rho=rho))
+        matrix[1, 1] *= max(0.0, dixon_coles_tau(1, 1, lh, la, rho=rho))
+
+    np.clip(matrix, 0.0, None, out=matrix)
+
     # Normalize sum to 1.0 to account for finite grid truncation
     total_p = np.sum(matrix)
     if total_p > 0:
         matrix /= total_p
-        
+
     return matrix
 
 def simulate_dixon_coles_match(
@@ -69,12 +74,8 @@ def simulate_dixon_coles_match(
     
     # Derivative Markets
     # Over 2.5 Goals: sum where (h + a) >= 3
-    over_mask = np.zeros((max_goals, max_goals), dtype=bool)
-    for h in range(max_goals):
-        for a in range(max_goals):
-            if (h + a) >= 3:
-                over_mask[h, a] = True
-    p_over25 = float(np.sum(matrix[over_mask]))
+    h_idx, a_idx = np.indices((max_goals, max_goals))
+    p_over25 = float(np.sum(matrix[(h_idx + a_idx) >= 3]))
     p_under25 = 1.0 - p_over25
     
     # Both Teams To Score (BTTS): sum where h > 0 and a > 0

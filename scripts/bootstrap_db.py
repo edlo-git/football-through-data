@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bootstrap Database Script for Football Intelligence Lab:
+Bootstrap Database Script for Football Through Data:
 1. Downloads / ingests multi-season historical match feeds into Bronze schema.
 2. Runs Silver transformations (data cleaning, vig-stripping, match feature engineering).
 3. Initializes Gold layer schemas (prediction tracking, accuracy calibration, season snapshots).
@@ -101,10 +101,16 @@ def bootstrap():
         
     # Verification Summary
     con = duckdb.connect(str(DB_PATH), read_only=True)
-    n_fixtures = con.execute("SELECT count(*) FROM silver.fixtures;").fetchone()[0]
-    n_tracked = con.execute("SELECT count(*) FROM gold.prediction_tracker;").fetchone()[0]
-    n_shots = con.execute("SELECT count(*) FROM bronze.shot_events;").fetchone()[0]
-    n_scouting = con.execute("SELECT count(*) FROM gold.eredivisie_scouting_rankings;").fetchone()[0]
+    def _safe_count(table: str) -> int:
+        try:
+            return con.execute(f"SELECT count(*) FROM {table};").fetchone()[0]
+        except Exception:
+            return 0
+
+    n_fixtures = _safe_count("silver.fixtures")
+    n_tracked = _safe_count("gold.prediction_tracker")
+    n_shots = _safe_count("bronze.shot_events")
+    n_scouting = _safe_count("gold.eredivisie_scouting_rankings")
     con.close()
     
     print("\n==================================================================")
@@ -116,7 +122,7 @@ def bootstrap():
     print(f"     - Scouted Talent Profiles: {n_scouting:,}")
     print("==================================================================")
     print("\nYou can now launch the dashboard:")
-    print("    streamlit run app.py\n")
+    print("    streamlit run app/app.py\n")
 
 if __name__ == "__main__":
     bootstrap()

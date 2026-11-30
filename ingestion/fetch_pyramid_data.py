@@ -45,7 +45,7 @@ def reload_bronze_and_silver():
     csv_pattern = str(RAW_DATA_DIR / "*.csv")
     
     print("\nRefreshing bronze.fixtures with all divisions (E0, E1, E2, N1)...")
-    con.execute(f"""
+    con.execute(rf"""
         CREATE OR REPLACE TABLE bronze.fixtures AS
         SELECT 
             *,

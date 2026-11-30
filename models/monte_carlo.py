@@ -6,12 +6,9 @@ using time-decayed Bayesian Poisson posterior expectations and Dixon-Coles copul
 Computes empirical distributions for Title %, UCL qualification %, and Relegation %.
 """
 
-import duckdb
-import itertools
-import numpy as np
 import pandas as pd
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "data" / "football.duckdb"

@@ -40,6 +40,7 @@ def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_
         FROM silver.fixtures
         WHERE league_name = '{league}' AND season_code = '2627' AND home_goals IS NOT NULL;
     """).df()
+    con.close()
     
     # 2. Extract current table stats
     teams = sorted(set(played_df['home_team']).union(set(played_df['away_team'])))
@@ -149,15 +150,15 @@ def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_
         cl_cutoff = 3
         relegation_cutoff = 3
     
+    # Pre-apply regulatory penalties once before Monte Carlo loop
+    base_pts = banked_pts.copy()
+    for penalized_team, penalty_pts in points_deductions.items():
+        if penalized_team in team_to_idx:
+            base_pts[team_to_idx[penalized_team]] -= penalty_pts
+
     for s in range(n_simulations):
-        # Start with banked points minus any regulatory penalties
-        pts = banked_pts.copy()
+        pts = base_pts.copy()
         gd  = banked_gd.copy()
-        
-        # Apply regulatory penalties (e.g. Man City FFP/PSR deduction)
-        for penalized_team, penalty_pts in points_deductions.items():
-            if penalized_team in team_to_idx:
-                pts[team_to_idx[penalized_team]] -= penalty_pts
         
         # Add points from simulated matches
         np.add.at(pts, rem_h_arr, h_win[s] * 3 + draw[s] * 1)
@@ -209,7 +210,6 @@ def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_
     }
     print(df_res[cols].rename(columns=col_names).to_string(index=False))
     
-    con.close()
     return df_res
 
 if __name__ == "__main__":
