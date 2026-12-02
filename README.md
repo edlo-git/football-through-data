@@ -1,13 +1,15 @@
 # ⚽ Football Through Data
 
+[![Live App](https://img.shields.io/badge/Live%20App-football--through--data.streamlit.app-047857)](https://football-through-data.streamlit.app/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![DuckDB](https://img.shields.io/badge/Database-DuckDB%201.1+-FFF000?logo=duckdb&logoColor=black)](https://duckdb.org/)
 [![PyMC](https://img.shields.io/badge/Bayesian-PyMC%205+-E65239)](https://www.pymc.io/)
-[![Streamlit](https://img.shields.io/badge/Frontend-Streamlit%201.38+-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![Streamlit](https://img.shields.io/badge/Frontend-Streamlit%201.38+-1D4ED8?logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Zero Paid APIs](https://img.shields.io/badge/Data%20Feed-100%25%20Open-success)](#)
 
-> **Football Through Data**: A local-first DuckDB analytics warehouse and Dixon-Coles Poisson engine by Ed Lo.
+> **Football Through Data**: A local-first DuckDB analytics warehouse and Dixon-Coles Poisson engine by [Ed Lo](https://www.linkedin.com/in/edlo1/).  
+> **Live Interactive Workbench:** [football-through-data.streamlit.app](https://football-through-data.streamlit.app/) *(auto-updated from open feeds via stateless Parquet snapshots)*
 
 An institutional-grade, open-source sports analytics workbench and predictive intelligence desk focused on European football (**English Premier League**, **Dutch Eredivisie**, and English Football League).
 
