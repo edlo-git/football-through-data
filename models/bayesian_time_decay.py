@@ -118,6 +118,70 @@ def extract_current_ratings(trace, teams):
         
     return pd.DataFrame(ratings).sort_values("net_power", ascending=False).reset_index(drop=True)
 
+
+def save_team_ratings(league_name, trace, teams, db_path=DB_PATH):
+    """Persists posterior mean team ratings and league intercepts to gold.team_ratings."""
+    mu = float(np.mean(trace.posterior["mu"].values))
+    home_adv = float(np.mean(trace.posterior["home_advantage"].values))
+    att_samples = trace.posterior["att"].values.reshape(-1, len(teams))
+    def_samples = trace.posterior["defense"].values.reshape(-1, len(teams))
+
+    records = []
+    for i, team in enumerate(teams):
+        att_mean = float(np.mean(att_samples[:, i]))
+        def_mean = float(np.mean(def_samples[:, i]))
+        att_low, att_high = np.percentile(att_samples[:, i], [5, 95])
+        sol_low, sol_high = np.percentile(-def_samples[:, i], [5, 95])
+        records.append((
+            league_name,
+            str(team),
+            mu,
+            home_adv,
+            round(att_mean, 4),
+            round(def_mean, 4),
+            round(-def_mean, 4),
+            round(att_mean - def_mean, 4),
+            f"[{att_low:.2f}, {att_high:.2f}]",
+            f"[{sol_low:.2f}, {sol_high:.2f}]",
+        ))
+
+    con = duckdb.connect(str(db_path))
+    con.execute("CREATE SCHEMA IF NOT EXISTS gold;")
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS gold.team_ratings (
+            league_name VARCHAR,
+            team VARCHAR,
+            mu DOUBLE,
+            home_adv DOUBLE,
+            attack_power DOUBLE,
+            defense_frailty DOUBLE,
+            defense_solidity DOUBLE,
+            net_power DOUBLE,
+            att_hdi VARCHAR,
+            def_hdi VARCHAR,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (league_name, team)
+        );
+    """)
+    con.execute("DELETE FROM gold.team_ratings WHERE league_name = ?;", [league_name])
+    con.executemany("""
+        INSERT INTO gold.team_ratings (
+            league_name, team, mu, home_adv,
+            attack_power, defense_frailty, defense_solidity, net_power,
+            att_hdi, def_hdi
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    """, records)
+    con.close()
+    print(f"[✓] Saved {len(records)} pre-computed team ratings for {league_name} to gold.team_ratings")
+
+
+def fit_and_save_team_ratings(league_name="premier_league", half_life_days=365.0):
+    """Fits time-decayed model and persists ratings to gold.team_ratings."""
+    df = load_all_fixtures(league_name)
+    trace, teams, _ = fit_time_decayed_model(df, half_life_days=half_life_days)
+    save_team_ratings(league_name, trace, teams)
+    return extract_current_ratings(trace, teams)
+
 if __name__ == "__main__":
     for league in ["premier_league", "eredivisie"]:
         df = load_all_fixtures(league)

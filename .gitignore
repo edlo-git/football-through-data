@@ -24,4 +24,5 @@ dbt/logs/
 
 # Private Archive & Scratch Files
 .archive/
+dist/
 .agents/

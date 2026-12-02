@@ -1,0 +1,10 @@
+# Lean runtime dependencies for Streamlit Community Cloud (<1 GB RAM, fast builds)
+# Excludes heavy pipeline-only packages (pymc, arviz, dbt-duckdb, openpyxl, pytest)
+streamlit>=1.38.0
+duckdb>=1.1.0
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.13.0
+plotly>=5.22.0
+pyarrow>=17.0.0
+requests>=2.31.0

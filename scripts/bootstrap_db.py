@@ -98,6 +98,17 @@ def bootstrap():
         run_european_fatigue_audit()
     except Exception as e:
         print(f"[*] Note: European fatigue audit initialized with notice: {e}")
+
+    # 5c. Pre-compute Bayesian Team Ratings & Monte Carlo Season Snapshots (PL & Eredivisie)
+    print("\n>>> [5c/5] Pre-computing Bayesian team ratings & 5,000-run Monte Carlo snapshots...")
+    try:
+        from models.season_simulator import simulate_rest_of_season
+        from models.snapshot_and_accuracy import save_season_snapshot
+        for lg in ["premier_league", "eredivisie"]:
+            sim_df = simulate_rest_of_season(league=lg, n_simulations=5000, save_ratings=True)
+            save_season_snapshot(league_name=lg, sim_df=sim_df)
+    except Exception as e:
+        print(f"[*] Note: Pre-computed ratings/snapshots notice: {e}")
         
     # Verification Summary
     con = duckdb.connect(str(DB_PATH), read_only=True)

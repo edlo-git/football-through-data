@@ -1,0 +1,145 @@
+name: Daily Smart Refresh & Parquet Snapshot Publish
+
+on:
+  schedule:
+    # Daily at 06:00 UTC (catches weekend, Monday Night Football, and midweek rounds)
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_refresh:
+        description: "Force full refresh even if no new matches posted"
+        required: false
+        default: "true"
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-and-publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Smart-skip check (only run if new matches landed)
+        id: check
+        env:
+          FORCE_REFRESH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_refresh || 'false' }}
+          REPO: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import csv, io, json, os, urllib.request
+
+          if os.environ.get("FORCE_REFRESH", "false").lower() == "true":
+              print("Force refresh requested — proceeding.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("should_run=true\n")
+              raise SystemExit(0)
+
+          repo = os.environ["REPO"]
+          manifest_url = f"https://github.com/{repo}/releases/download/latest-snapshot/manifest.json"
+          try:
+              req = urllib.request.Request(manifest_url, headers={"User-Agent": "football-through-data/1.0"})
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  manifest = json.loads(r.read().decode("utf-8"))
+              prev_counts = manifest.get("season_match_counts", {})
+          except Exception as exc:
+              print(f"No existing snapshot manifest found ({exc}) — running initial build.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("should_run=true\n")
+              raise SystemExit(0)
+
+          feeds = {
+              "premier_league": "https://www.football-data.co.uk/mmz4281/2627/E0.csv",
+              "eredivisie": "https://www.football-data.co.uk/mmz4281/2627/N1.csv",
+          }
+          changed = False
+          for league, url in feeds.items():
+              req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  text = r.read().decode("utf-8", errors="ignore")
+              rows = [row for row in csv.DictReader(io.StringIO(text)) if row.get("FTHG")]
+              live_cnt = len(rows)
+              prev_cnt = int(prev_counts.get(league, 0))
+              print(f"  {league:15s}: live={live_cnt} vs snapshot={prev_cnt}")
+              if live_cnt > prev_cnt:
+                  changed = True
+
+          print(f"New matches detected: {changed}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"should_run={'true' if changed else 'false'}\n")
+          PY
+
+      - name: Install pipeline dependencies
+        if: steps.check.outputs.should_run == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Bootstrap DuckDB warehouse
+        if: steps.check.outputs.should_run == 'true'
+        run: python scripts/bootstrap_db.py
+
+      - name: Restore historical season_snapshots from latest-snapshot Release
+        if: steps.check.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/prev_snapshots
+          if gh release download latest-snapshot -p "gold__season_snapshots.parquet" -D /tmp/prev_snapshots --clobber 2>/dev/null; then
+            python - <<'PY'
+            import duckdb
+            con = duckdb.connect("data/football.duckdb")
+            con.execute("""
+                INSERT OR IGNORE INTO gold.season_snapshots
+                SELECT * FROM read_parquet('/tmp/prev_snapshots/gold__season_snapshots.parquet');
+            """)
+            cnt = con.execute("SELECT count(*) FROM gold.season_snapshots;").fetchone()[0]
+            gws = con.execute("SELECT league_name, count(DISTINCT gameweek) FROM gold.season_snapshots GROUP BY 1").fetchall()
+            con.close()
+            print(f"[✓] Restored historical snapshots (total rows: {cnt}, distinct GWs: {gws})")
+            PY
+          else
+            echo "[*] No prior gold__season_snapshots.parquet found — starting fresh."
+          fi
+
+      - name: Run weekly refresh (Premier League & Eredivisie)
+        if: steps.check.outputs.should_run == 'true'
+        run: |
+          python scripts/refresh_weekly.py --league premier_league
+          python scripts/refresh_weekly.py --league eredivisie
+
+      - name: Export ZSTD Parquet snapshots
+        if: steps.check.outputs.should_run == 'true'
+        run: python scripts/export_snapshots.py --out-dir dist/snapshots
+
+      - name: Verify unit tests before publishing
+        if: steps.check.outputs.should_run == 'true'
+        run: pytest tests/ -v
+
+      - name: Publish rolling latest-snapshot GitHub Release
+        if: steps.check.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest-snapshot"
+          TITLE="Latest Analytics Snapshot (Parquet)"
+          NOTES="Automated Parquet snapshot generated from open football feeds. Updated $(date -u +'%Y-%m-%d %H:%M UTC')."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" --title "$TITLE" --notes "$NOTES"
+          fi
+
+          gh release upload "$TAG" dist/snapshots/* --clobber

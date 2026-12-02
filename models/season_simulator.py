@@ -19,13 +19,13 @@ import duckdb
 import itertools
 import numpy as np
 import pandas as pd
-from models.bayesian_time_decay import load_all_fixtures, fit_time_decayed_model
+from models.bayesian_time_decay import load_all_fixtures, fit_time_decayed_model, save_team_ratings
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "data" / "football.duckdb"
 
-def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_deductions=None):
+def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_deductions=None, save_ratings=False):
     if points_deductions is None:
         points_deductions = {}
         
@@ -40,6 +40,7 @@ def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_
         FROM silver.fixtures
         WHERE league_name = '{league}' AND season_code = '2627' AND home_goals IS NOT NULL;
     """).df()
+    con.close()
     con.close()
     
     # 2. Extract current table stats
@@ -82,6 +83,8 @@ def simulate_rest_of_season(league="premier_league", n_simulations=5000, points_
     # 4. Fit Time-Decayed Bayesian Model to get current team ratings
     df_all = load_all_fixtures(league)
     trace, model_teams, m_to_idx = fit_time_decayed_model(df_all, half_life_days=365.0)
+    if save_ratings:
+        save_team_ratings(league, trace, model_teams)
     
     mu = float(trace.posterior["mu"].mean())
     home_adv = float(trace.posterior["home_advantage"].mean())

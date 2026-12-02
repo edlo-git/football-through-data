@@ -51,7 +51,12 @@ def refresh_weekly_pipeline(league="premier_league", city_deduction=0):
         deductions["Man City"] = city_deduction
         print(f"[*] Applying regulatory sanction: Man City -{city_deduction} points deduction!")
         
-    sim_df = simulate_rest_of_season(league=league, n_simulations=5000, points_deductions=deductions)
+    sim_df = simulate_rest_of_season(
+        league=league,
+        n_simulations=5000,
+        points_deductions=deductions,
+        save_ratings=True,
+    )
     
     # Step 5: Save Snapshot to gold.season_snapshots
     print("\n>>> STEP 5: Archiving gameweek snapshot to gold.season_snapshots...")
