@@ -201,9 +201,10 @@ def load_scheduled_fixtures(league_name: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=600)
 def load_calibration_scorecard(league_name: str) -> pd.DataFrame:
-    return query_df(
-        con,
-        """
+    try:
+        return query_df(
+            con,
+            """
         WITH base AS (
             SELECT
                 match_date, home_team, away_team,
@@ -237,8 +238,10 @@ def load_calibration_scorecard(league_name: str) -> pd.DataFrame:
         FROM base
         ORDER BY match_date DESC, home_team ASC;
         """,
-        [league_name],
-    )
+            [league_name],
+        )
+    except Exception:
+        return pd.DataFrame()
 
 
 @st.cache_data(ttl=600)
