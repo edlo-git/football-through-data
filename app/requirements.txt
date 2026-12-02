@@ -6,5 +6,6 @@ pandas>=2.2.0
 numpy>=1.26.0
 scipy>=1.13.0
 plotly>=5.22.0
+matplotlib>=3.8.0
 pyarrow>=17.0.0
 requests>=2.31.0
