@@ -200,6 +200,48 @@ def load_scheduled_fixtures(league_name: str) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=600)
+def load_calibration_scorecard(league_name: str) -> pd.DataFrame:
+    return query_df(
+        con,
+        """
+        WITH base AS (
+            SELECT
+                match_date, home_team, away_team,
+                pred_p_home, pred_p_draw, pred_p_away,
+                market_odds_h, market_odds_d, market_odds_a,
+                actual_home_goals, actual_away_goals, actual_result,
+                brier_score AS model_brier,
+                CASE
+                    WHEN market_odds_h > 1.0 AND market_odds_d > 1.0 AND market_odds_a > 1.0
+                    THEN (1.0 / market_odds_h) + (1.0 / market_odds_d) + (1.0 / market_odds_a)
+                    ELSE NULL
+                END AS mkt_margin
+            FROM gold.prediction_tracker
+            WHERE league_name = ? AND status = 'SETTLED' AND actual_result IS NOT NULL
+        )
+        SELECT
+            match_date, home_team, away_team,
+            actual_home_goals, actual_away_goals, actual_result,
+            pred_p_home, pred_p_draw, pred_p_away,
+            CASE WHEN mkt_margin IS NOT NULL THEN (1.0 / market_odds_h) / mkt_margin ELSE NULL END AS mkt_p_home,
+            CASE WHEN mkt_margin IS NOT NULL THEN (1.0 / market_odds_d) / mkt_margin ELSE NULL END AS mkt_p_draw,
+            CASE WHEN mkt_margin IS NOT NULL THEN (1.0 / market_odds_a) / mkt_margin ELSE NULL END AS mkt_p_away,
+            model_brier,
+            CASE
+                WHEN mkt_margin IS NOT NULL THEN
+                    POWER(((1.0 / market_odds_h) / mkt_margin) - CASE WHEN actual_result = 'H' THEN 1 ELSE 0 END, 2) +
+                    POWER(((1.0 / market_odds_d) / mkt_margin) - CASE WHEN actual_result = 'D' THEN 1 ELSE 0 END, 2) +
+                    POWER(((1.0 / market_odds_a) / mkt_margin) - CASE WHEN actual_result = 'A' THEN 1 ELSE 0 END, 2)
+                ELSE NULL
+            END AS market_brier
+        FROM base
+        ORDER BY match_date DESC, home_team ASC;
+        """,
+        [league_name],
+    )
+
+
+@st.cache_data(ttl=600)
 def load_fatigue_audit() -> pd.DataFrame:
     return query_df(
         con,
@@ -906,6 +948,64 @@ with tab2:
                     hide_index=True,
                     height=248,
                 )
+
+        # Compact Model Calibration Scorecard (Model vs. Vig-Free Market Brier)
+        cal_df = load_calibration_scorecard(selected_league)
+        if not cal_df.empty:
+            st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+            with st.container(border=True):
+                render_section_header(
+                    f"Model Calibration Scorecard ({league_title})",
+                    "Out-of-sample pre-match predictions graded automatically against settled results (lower Brier = better; 0.667 = uniform guess).",
+                )
+                n_settled = len(cal_df)
+                model_brier_avg = float(cal_df["model_brier"].mean())
+                valid_mkt = cal_df["market_brier"].dropna()
+                mkt_brier_avg = float(valid_mkt.mean()) if not valid_mkt.empty else None
+                brier_gap = (model_brier_avg - mkt_brier_avg) if mkt_brier_avg is not None else None
+                mkt_str = f"{mkt_brier_avg:.3f}" if mkt_brier_avg is not None else "—"
+                gap_str = f"{brier_gap:+.3f} vs market" if brier_gap is not None else "benchmark"
+
+                render_kpi_strip(
+                    [
+                        ("Settled Predictions", f"{n_settled}", "locked pre-match"),
+                        ("Model Brier Score", f"{model_brier_avg:.3f}", gap_str),
+                        ("Market Consensus Brier", mkt_str, "vig-free Bet365"),
+                        ("Uniform Baseline", "0.667", "33% / 33% / 33%"),
+                    ]
+                )
+
+                with st.expander(f"Inspect Recent Settled Predictions ({n_settled} matches)"):
+                    recent = cal_df.head(25).copy()
+                    recent["Score"] = (
+                        recent["actual_home_goals"].fillna(0).astype(int).astype(str)
+                        + "–"
+                        + recent["actual_away_goals"].fillna(0).astype(int).astype(str)
+                    )
+                    recent["Match"] = recent["home_team"] + " vs. " + recent["away_team"]
+                    recent["Model (H/D/A)"] = (
+                        (recent["pred_p_home"] * 100).round(0).astype(int).astype(str)
+                        + "% / "
+                        + (recent["pred_p_draw"] * 100).round(0).astype(int).astype(str)
+                        + "% / "
+                        + (recent["pred_p_away"] * 100).round(0).astype(int).astype(str)
+                        + "%"
+                    )
+                    st.dataframe(
+                        recent[["match_date", "Match", "Score", "actual_result", "Model (H/D/A)", "model_brier", "market_brier"]]
+                        .rename(
+                            columns={
+                                "match_date": "Date",
+                                "actual_result": "Res",
+                                "model_brier": "Model Brier",
+                                "market_brier": "Market Brier",
+                            }
+                        )
+                        .style.format({"Model Brier": "{:.3f}", "Market Brier": "{:.3f}"}, na_rep="—"),
+                        width="stretch",
+                        hide_index=True,
+                        height=300,
+                    )
 
 
 # ================= TAB 3: EUROPEAN FATIGUE AUDIT =================

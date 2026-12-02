@@ -28,6 +28,7 @@ SNAPSHOT_TABLES = [
     ("silver", "eredivisie_player_season_stats"),
     ("gold", "season_snapshots"),
     ("gold", "team_ratings"),
+    ("gold", "prediction_tracker"),
     ("gold", "european_fatigue_audit"),
     ("gold", "eredivisie_scouting_rankings"),
     ("bronze", "shot_events"),

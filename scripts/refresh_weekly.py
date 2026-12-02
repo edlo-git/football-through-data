@@ -62,6 +62,11 @@ def refresh_weekly_pipeline(league="premier_league", city_deduction=0):
     print("\n>>> STEP 5: Archiving gameweek snapshot to gold.season_snapshots...")
     from models.snapshot_and_accuracy import save_season_snapshot
     save_season_snapshot(league_name=league, sim_df=sim_df)
+
+    # Step 5b: Freeze pre-match predictions for any newly published upcoming fixtures
+    print("\n>>> STEP 5b: Auto-logging upcoming pre-match predictions to gold.prediction_tracker...")
+    from models.prediction_tracker import auto_log_scheduled_fixtures
+    auto_log_scheduled_fixtures(league_name=league)
     
     # Step 6: Refresh Eredivisie Talent Progression & Append to Immutable Scouting Audit Log
     if league == "eredivisie":

@@ -223,6 +223,101 @@ def reconcile_tracker_with_actuals():
     print(f"[✓] Reconciliation complete! Settled: {settled} | Pending: {pending}")
     con.close()
 
+
+def auto_log_scheduled_fixtures(league_name=None):
+    """
+    Automatically freezes pre-match Dixon-Coles predictions for upcoming fixtures in
+    silver.scheduled_fixtures using pre-computed gold.team_ratings.
+    Uses INSERT OR IGNORE so previously locked pre-match predictions are never overwritten.
+    """
+    init_prediction_tracker_table()
+    con = duckdb.connect(str(DB_PATH))
+
+    target_leagues = [league_name] if league_name else ["premier_league", "eredivisie"]
+    placeholders = ", ".join(["?"] * len(target_leagues))
+
+    # Only log fixtures with valid Bet365 odds that have NOT yet been settled in silver.fixtures
+    upcoming = con.execute(f"""
+        SELECT
+            s.league_name, s.match_date, s.home_team, s.away_team,
+            s.b365_home_odds, s.b365_draw_odds, s.b365_away_odds
+        FROM silver.scheduled_fixtures s
+        LEFT JOIN silver.fixtures f
+          ON s.league_name = f.league_name
+         AND s.home_team = f.home_team
+         AND s.away_team = f.away_team
+         AND s.match_date = CAST(f.match_date AS VARCHAR)
+        WHERE s.league_name IN ({placeholders})
+          AND s.b365_home_odds > 1.0
+          AND s.b365_draw_odds > 1.0
+          AND s.b365_away_odds > 1.0
+          AND f.fixture_id IS NULL
+        ORDER BY s.match_date ASC, s.home_team ASC;
+    """, target_leagues).fetchall()
+
+    if not upcoming:
+        print("[*] No new unplayed scheduled fixtures with odds to log.")
+        con.close()
+        return 0
+
+    ratings_rows = con.execute(f"""
+        SELECT league_name, team, mu, home_adv, attack_power, defense_frailty
+        FROM gold.team_ratings
+        WHERE league_name IN ({placeholders});
+    """, target_leagues).fetchall()
+    ratings_map = {
+        (lg, team): (mu, home_adv, att, def_f)
+        for lg, team, mu, home_adv, att, def_f in ratings_rows
+    }
+
+    records = []
+    for lg, mdate, ht, at, mkt_h, mkt_d, mkt_a in upcoming:
+        if (lg, ht) not in ratings_map or (lg, at) not in ratings_map:
+            continue
+        mu, home_adv, att_h, def_h = ratings_map[(lg, ht)]
+        _, _, att_a, def_a = ratings_map[(lg, at)]
+
+        lh = float(np.exp(mu + home_adv + att_h + def_a))
+        la = float(np.exp(mu + att_a + def_h))
+        sim = simulate_dixon_coles_match(lh, la, rho=-0.11)
+
+        edge_h = sim["p_home"] - (1.0 / mkt_h)
+        edge_a = sim["p_away"] - (1.0 / mkt_a)
+        signal = "Model > Market" if max(edge_h, edge_a) >= 0.08 else "Aligned"
+        t_id = f"{lg}_{mdate}_{ht.replace(' ', '')}_{at.replace(' ', '')}"
+
+        records.append((
+            t_id, lg, str(mdate), ht, at,
+            round(lh, 3), round(la, 3),
+            round(sim["p_home"], 4), round(sim["p_draw"], 4), round(sim["p_away"], 4),
+            sim["fair_h"], sim["fair_d"], sim["fair_a"],
+            round(sim["p_over25"], 4), round(sim["p_btts"], 4),
+            float(mkt_h), float(mkt_d), float(mkt_a),
+            round(edge_h, 4), round(edge_a, 4),
+            signal,
+            None, None, None, None, "PENDING",
+        ))
+
+    if records:
+        con.executemany("""
+            INSERT OR IGNORE INTO gold.prediction_tracker (
+                tracker_id, league_name, match_date, home_team, away_team,
+                exp_goals_home, exp_goals_away,
+                pred_p_home, pred_p_draw, pred_p_away,
+                pred_fair_odds_h, pred_fair_odds_d, pred_fair_odds_a,
+                pred_over25, pred_btts,
+                market_odds_h, market_odds_d, market_odds_a,
+                edge_home, edge_away,
+                market_bias_flag,
+                actual_home_goals, actual_away_goals, actual_result, brier_score, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """, records)
+
+    total_pending = con.execute("SELECT count(*) FROM gold.prediction_tracker WHERE status = 'PENDING';").fetchone()[0]
+    con.close()
+    print(f"[✓] Auto-logged upcoming fixtures ({len(records)} candidates checked; {total_pending} pending in tracker)")
+    return len(records)
+
 if __name__ == "__main__":
     UPCOMING_BETS = [
         # Premier League
