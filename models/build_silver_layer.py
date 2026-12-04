@@ -18,9 +18,56 @@ def run_silver_transformations():
     
     con.execute("CREATE SCHEMA IF NOT EXISTS silver;")
     
+    # Check if gold.prediction_tracker exists yet (absent on fresh DB bootstrap)
+    has_tracker = con.execute("""
+        SELECT count(*) FROM information_schema.tables
+        WHERE table_schema = 'gold' AND table_name = 'prediction_tracker'
+    """).fetchone()[0] > 0
+
+    tracker_union_sql = """
+        ,
+        tracker_settled AS (
+            SELECT 
+                tracker_id as fixture_id,
+                league_name,
+                '2627' as season_code,
+                TRY_CAST(match_date AS DATE) as match_date,
+                home_team,
+                away_team,
+                actual_home_goals as home_goals,
+                actual_away_goals as away_goals,
+                actual_result as full_time_result,
+                round(exp_goals_home, 2) as home_xg,
+                round(exp_goals_away, 2) as away_xg,
+                market_odds_h as b365_home_odds,
+                market_odds_d as b365_draw_odds,
+                market_odds_a as b365_away_odds,
+                round(pred_p_home, 4) as market_p_home,
+                round(pred_p_draw, 4) as market_p_draw,
+                round(pred_p_away, 4) as market_p_away,
+                round(coalesce((1.0/NULLIF(market_odds_h, 0) + 1.0/NULLIF(market_odds_d, 0) + 1.0/NULLIF(market_odds_a, 0)) - 1.0, 0.05), 4) as bookmaker_vig,
+                'train' as split_group
+            FROM gold.prediction_tracker
+            WHERE status = 'SETTLED'
+              AND actual_home_goals IS NOT NULL
+        )
+        SELECT * FROM from_bronze
+        UNION ALL
+        SELECT t.* FROM tracker_settled t
+        WHERE NOT EXISTS (
+            SELECT 1 FROM from_bronze b
+            WHERE b.league_name = t.league_name
+              AND b.match_date = t.match_date
+              AND b.home_team = t.home_team
+              AND b.away_team = t.away_team
+        );
+    """ if has_tracker else """
+        SELECT * FROM from_bronze;
+    """
+
     # Silver clean fixtures table
     print("Building silver.fixtures table...")
-    con.execute("""
+    con.execute(f"""
         CREATE OR REPLACE TABLE silver.fixtures AS
         WITH raw_parsed AS (
             SELECT 
@@ -83,42 +130,7 @@ def run_silver_transformations():
                     ELSE 'train'
                 END as split_group
             FROM with_vig_removal
-        ),
-        tracker_settled AS (
-            SELECT 
-                tracker_id as fixture_id,
-                league_name,
-                '2627' as season_code,
-                TRY_CAST(match_date AS DATE) as match_date,
-                home_team,
-                away_team,
-                actual_home_goals as home_goals,
-                actual_away_goals as away_goals,
-                actual_result as full_time_result,
-                round(exp_goals_home, 2) as home_xg,
-                round(exp_goals_away, 2) as away_xg,
-                market_odds_h as b365_home_odds,
-                market_odds_d as b365_draw_odds,
-                market_odds_a as b365_away_odds,
-                round(pred_p_home, 4) as market_p_home,
-                round(pred_p_draw, 4) as market_p_draw,
-                round(pred_p_away, 4) as market_p_away,
-                round(coalesce((1.0/NULLIF(market_odds_h, 0) + 1.0/NULLIF(market_odds_d, 0) + 1.0/NULLIF(market_odds_a, 0)) - 1.0, 0.05), 4) as bookmaker_vig,
-                'train' as split_group
-            FROM gold.prediction_tracker
-            WHERE status = 'SETTLED'
-              AND actual_home_goals IS NOT NULL
-        )
-        SELECT * FROM from_bronze
-        UNION ALL
-        SELECT t.* FROM tracker_settled t
-        WHERE NOT EXISTS (
-            SELECT 1 FROM from_bronze b
-            WHERE b.league_name = t.league_name
-              AND b.match_date = t.match_date
-              AND b.home_team = t.home_team
-              AND b.away_team = t.away_team
-        );
+        ){tracker_union_sql}
     """)
     
     count = con.execute("SELECT count(*) FROM silver.fixtures;").fetchone()[0]
