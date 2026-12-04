@@ -105,13 +105,13 @@ jobs:
           con = duckdb.connect("data/football.duckdb")
           snap_p = Path("/tmp/prev_snapshots/gold__season_snapshots.parquet")
           if snap_p.exists():
-              con.execute(f"INSERT OR IGNORE INTO gold.season_snapshots SELECT * FROM read_parquet('{snap_p}');")
+              con.execute(f"INSERT OR IGNORE INTO gold.season_snapshots BY NAME SELECT * FROM read_parquet('{snap_p}');")
               cnt = con.execute("SELECT count(*) FROM gold.season_snapshots;").fetchone()[0]
               print(f"[✓] Restored gold.season_snapshots (total rows: {cnt})")
 
           trk_p = Path("/tmp/prev_snapshots/gold__prediction_tracker.parquet")
           if trk_p.exists():
-              con.execute(f"INSERT OR IGNORE INTO gold.prediction_tracker SELECT * FROM read_parquet('{trk_p}');")
+              con.execute(f"INSERT OR IGNORE INTO gold.prediction_tracker BY NAME SELECT * FROM read_parquet('{trk_p}');")
               cnt = con.execute("SELECT count(*) FROM gold.prediction_tracker;").fetchone()[0]
               print(f"[✓] Restored gold.prediction_tracker (total rows: {cnt})")
           con.close()
