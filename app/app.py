@@ -339,6 +339,69 @@ def render_kpi_strip(items: List[Tuple[str, str, str]]) -> None:
     st.markdown(html, unsafe_allow_html=True)
 
 
+def compute_non_overlapping_textpositions(xs: np.ndarray, ys: np.ndarray) -> List[str]:
+    """
+    Deterministically assigns per-point Plotly textposition anchors to minimize
+    label overlap on dense scatter plots (e.g., Tactical DNA).
+    """
+    n = len(xs)
+    if n == 0:
+        return []
+    x_span = float(np.ptp(xs)) or 1.0
+    y_span = float(np.ptp(ys)) or 1.0
+    nx = (xs - float(np.min(xs))) / x_span
+    ny = (ys - float(np.min(ys))) / y_span
+
+    candidates = [
+        ("top center", 0.0, 0.055),
+        ("bottom center", 0.0, -0.055),
+        ("middle right", 0.085, 0.0),
+        ("middle left", -0.085, 0.0),
+        ("top right", 0.075, 0.048),
+        ("top left", -0.075, 0.048),
+        ("bottom right", 0.075, -0.048),
+        ("bottom left", -0.075, -0.048),
+    ]
+
+    placed_labels: List[Tuple[float, float]] = []
+    positions: List[str] = []
+
+    for i in range(n):
+        px_i, py_i = float(nx[i]), float(ny[i])
+        best_pos = "top center"
+        best_score = -1e9
+
+        for pos_name, dx, dy in candidates:
+            lx, ly = px_i + dx, py_i + dy
+            # Keep labels inside plot bounds
+            edge_pen = 0.0
+            if lx < 0.04 or lx > 0.96:
+                edge_pen += 0.35
+            if ly < 0.02 or ly > 0.98:
+                edge_pen += 0.35
+
+            # Distance to all other scatter dots (aspect-adjusted: labels are wider than tall)
+            min_dot_d = min(
+                (np.hypot((lx - float(nx[j])) * 0.75, (ly - float(ny[j])) * 1.4) for j in range(n) if j != i),
+                default=1.0,
+            )
+            # Distance to already-placed labels (stronger vertical separation weight)
+            min_lbl_d = min(
+                (np.hypot((lx - ox) * 0.65, (ly - oy) * 1.6) for ox, oy in placed_labels),
+                default=1.0,
+            )
+            score = min(min_dot_d, min_lbl_d) - edge_pen
+            if score > best_score:
+                best_score = score
+                best_pos = pos_name
+                best_xy = (lx, ly)
+
+        positions.append(best_pos)
+        placed_labels.append(best_xy)
+
+    return positions
+
+
 def render_section_header(title: str, subtitle: str) -> None:
     html = (
         f'<div style="margin-bottom:0.65rem;">'
@@ -629,7 +692,11 @@ with tab1:
                         "Time-decayed Bayesian Poisson ratings centered around 0.0 (top-right = strongest).",
                     )
                     active_teams = set(standings_df["team"].tolist())
-                    active_ratings = ratings_df[ratings_df["team"].isin(active_teams)].copy()
+                    active_ratings = ratings_df[ratings_df["team"].isin(active_teams)].copy().reset_index(drop=True)
+                    text_positions = compute_non_overlapping_textpositions(
+                        active_ratings["defense_solidity"].to_numpy(dtype=float),
+                        active_ratings["attack_power"].to_numpy(dtype=float),
+                    )
                     fig_dna = px.scatter(
                         active_ratings,
                         x="defense_solidity",
@@ -648,18 +715,23 @@ with tab1:
                     fig_dna.add_vline(x=0, line_dash="dash", line_color=PALETTE["rule"], line_width=1)
                     fig_dna.update_traces(
                         marker=dict(size=10, line=dict(width=1, color=PALETTE["ink"])),
-                        textposition="top center",
+                        textposition=text_positions,
                         textfont=dict(size=10, color=PALETTE["ink"]),
+                        cliponaxis=False,
                     )
+                    x_min, x_max = float(active_ratings["defense_solidity"].min()), float(active_ratings["defense_solidity"].max())
+                    y_min, y_max = float(active_ratings["attack_power"].min()), float(active_ratings["attack_power"].max())
+                    x_pad = max((x_max - x_min) * 0.16, 0.06)
+                    y_pad = max((y_max - y_min) * 0.16, 0.06)
                     fig_dna.update_layout(
-                        height=410,
+                        height=440,
                         plot_bgcolor=PALETTE["card"],
                         paper_bgcolor=PALETTE["card"],
                         font=dict(family="Inter, sans-serif", size=11, color=PALETTE["ink"]),
                         coloraxis_showscale=False,
-                        margin=dict(l=16, r=20, t=12, b=24),
-                        xaxis=dict(gridcolor=PALETTE["border"], zeroline=False),
-                        yaxis=dict(gridcolor=PALETTE["border"], zeroline=False),
+                        margin=dict(l=16, r=24, t=16, b=24),
+                        xaxis=dict(range=[x_min - x_pad, x_max + x_pad], gridcolor=PALETTE["border"], zeroline=False),
+                        yaxis=dict(range=[y_min - y_pad, y_max + y_pad], gridcolor=PALETTE["border"], zeroline=False),
                     )
                     st.plotly_chart(fig_dna, width="stretch", config=PLOT_CONFIG)
 
