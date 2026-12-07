@@ -18,14 +18,97 @@ def run_silver_transformations():
     
     con.execute("CREATE SCHEMA IF NOT EXISTS silver;")
     
-    # Check if gold.prediction_tracker exists yet (absent on fresh DB bootstrap)
+    # Check optional delta tables (absent on brand-new DB bootstrap)
     has_tracker = con.execute("""
         SELECT count(*) FROM information_schema.tables
         WHERE table_schema = 'gold' AND table_name = 'prediction_tracker'
     """).fetchone()[0] > 0
 
-    tracker_union_sql = """
-        ,
+    has_live_scores = con.execute("""
+        SELECT count(*) FROM information_schema.tables
+        WHERE table_schema = 'bronze' AND table_name = 'live_scores'
+    """).fetchone()[0] > 0
+
+    has_scheduled = con.execute("""
+        SELECT count(*) FROM information_schema.tables
+        WHERE table_schema = 'silver' AND table_name = 'scheduled_fixtures'
+    """).fetchone()[0] > 0
+
+    extra_ctes = []
+    extra_unions = []
+
+    if has_live_scores:
+        sched_join = """
+            LEFT JOIN (
+                SELECT league_name, home_team, away_team,
+                       b365_home_odds, b365_draw_odds, b365_away_odds
+                FROM silver.scheduled_fixtures
+                WHERE b365_home_odds > 1.0 AND b365_draw_odds > 1.0 AND b365_away_odds > 1.0
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY league_name, home_team, away_team ORDER BY match_date DESC) = 1
+            ) s
+              ON l.league_name = s.league_name
+             AND l.home_team = s.home_team
+             AND l.away_team = s.away_team
+        """ if has_scheduled else ""
+
+        odds_cols = """
+            s.b365_home_odds,
+            s.b365_draw_odds,
+            s.b365_away_odds,
+            CASE WHEN s.b365_home_odds > 1.0 THEN round((1.0 / s.b365_home_odds) / (1.0/s.b365_home_odds + 1.0/s.b365_draw_odds + 1.0/s.b365_away_odds), 4) ELSE NULL END as market_p_home,
+            CASE WHEN s.b365_draw_odds > 1.0 THEN round((1.0 / s.b365_draw_odds) / (1.0/s.b365_home_odds + 1.0/s.b365_draw_odds + 1.0/s.b365_away_odds), 4) ELSE NULL END as market_p_draw,
+            CASE WHEN s.b365_away_odds > 1.0 THEN round((1.0 / s.b365_away_odds) / (1.0/s.b365_home_odds + 1.0/s.b365_draw_odds + 1.0/s.b365_away_odds), 4) ELSE NULL END as market_p_away,
+            CASE WHEN s.b365_home_odds > 1.0 THEN round((1.0/s.b365_home_odds + 1.0/s.b365_draw_odds + 1.0/s.b365_away_odds) - 1.0, 4) ELSE NULL END as bookmaker_vig
+        """ if has_scheduled else """
+            CAST(NULL AS DOUBLE) as b365_home_odds,
+            CAST(NULL AS DOUBLE) as b365_draw_odds,
+            CAST(NULL AS DOUBLE) as b365_away_odds,
+            CAST(NULL AS DOUBLE) as market_p_home,
+            CAST(NULL AS DOUBLE) as market_p_draw,
+            CAST(NULL AS DOUBLE) as market_p_away,
+            CAST(NULL AS DOUBLE) as bookmaker_vig
+        """
+
+        extra_ctes.append(f"""
+        live_delta AS (
+            SELECT
+                md5(concat_ws('_', l.league_name, l.season_code, CAST(l.match_date AS VARCHAR), l.home_team, l.away_team)) as fixture_id,
+                l.league_name,
+                l.season_code,
+                l.match_date,
+                l.home_team,
+                l.away_team,
+                l.home_goals,
+                l.away_goals,
+                l.full_time_result,
+                CAST(NULL AS DOUBLE) as home_xg,
+                CAST(NULL AS DOUBLE) as away_xg,
+                {odds_cols},
+                'train' as split_group
+            FROM bronze.live_scores l
+            {sched_join}
+            WHERE NOT EXISTS (
+                SELECT 1 FROM from_bronze b
+                WHERE b.league_name = l.league_name
+                  AND b.season_code = l.season_code
+                  AND b.home_team = l.home_team
+                  AND b.away_team = l.away_team
+            )
+        )
+        """)
+        extra_unions.append("SELECT * FROM live_delta")
+
+    if has_tracker:
+        live_exclude = """
+              AND NOT EXISTS (
+                  SELECT 1 FROM live_delta ld
+                  WHERE ld.league_name = t.league_name
+                    AND ld.season_code = t.season_code
+                    AND ld.home_team = t.home_team
+                    AND ld.away_team = t.away_team
+              )
+        """ if has_live_scores else ""
+        extra_ctes.append("""
         tracker_settled AS (
             SELECT 
                 tracker_id as fixture_id,
@@ -51,8 +134,8 @@ def run_silver_transformations():
             WHERE status = 'SETTLED'
               AND actual_home_goals IS NOT NULL
         )
-        SELECT * FROM from_bronze
-        UNION ALL
+        """)
+        extra_unions.append(f"""
         SELECT t.* FROM tracker_settled t
         WHERE NOT EXISTS (
             SELECT 1 FROM from_bronze b
@@ -60,10 +143,13 @@ def run_silver_transformations():
               AND b.match_date = t.match_date
               AND b.home_team = t.home_team
               AND b.away_team = t.away_team
-        );
-    """ if has_tracker else """
-        SELECT * FROM from_bronze;
-    """
+        )
+        {live_exclude}
+        """)
+
+    cte_block = (",\n" + ",\n".join(extra_ctes)) if extra_ctes else ""
+    union_block = "\n        UNION ALL\n        ".join(["SELECT * FROM from_bronze"] + extra_unions)
+    tracker_union_sql = f"{cte_block}\n        {union_block};"
 
     # Silver clean fixtures table
     print("Building silver.fixtures table...")
@@ -142,7 +228,8 @@ def run_silver_transformations():
             min(market_p_home + market_p_draw + market_p_away) as min_prob_sum,
             max(market_p_home + market_p_draw + market_p_away) as max_prob_sum,
             avg(bookmaker_vig) * 100 as avg_vig_pct
-        FROM silver.fixtures;
+        FROM silver.fixtures
+        WHERE market_p_home IS NOT NULL;
     """).fetchone()
     
     print("\n--- Data Quality & Invariant Verification ---")

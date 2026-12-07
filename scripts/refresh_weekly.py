@@ -34,6 +34,11 @@ def refresh_weekly_pipeline(league="premier_league", city_deduction=0):
     print("\n>>> STEP 1b: Fetching official upcoming fixtures & live odds from football-data.co.uk...")
     from ingestion.fetch_upcoming_fixtures import sync_upcoming_fixtures
     sync_upcoming_fixtures()
+
+    # Step 1c: Sync same-day full-time ESPN score delta (eliminates CSV batch lag)
+    print("\n>>> STEP 1c: Syncing full-time score delta from ESPN open scoreboard...")
+    from ingestion.fetch_live_scores import sync_live_scores
+    sync_live_scores(target_leagues=[league])
         
     # Step 2: Rebuild Silver Table
     print("\n>>> STEP 2: Rebuilding silver.fixtures & de-vigging odds...")

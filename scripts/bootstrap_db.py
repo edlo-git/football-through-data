@@ -38,6 +38,14 @@ def bootstrap():
         downloaded = [(f, f.stem.rsplit('_', 1)[0], f.stem.rsplit('_', 1)[1]) for f in existing_csvs]
         load_into_duckdb(downloaded)
         
+    # 1b. Sync Same-Day Full-Time Score Delta (ESPN)
+    print("\n>>> [1b/5] Syncing full-time score delta from ESPN open scoreboard...")
+    try:
+        from ingestion.fetch_live_scores import sync_live_scores
+        sync_live_scores()
+    except Exception as e:
+        print(f"[*] Notice: Live scores delta sync: {e}")
+
     # 2. Build Silver Layer
     print("\n>>> [2/5] Building silver.fixtures & de-vigging consensus odds...")
     run_silver_transformations()
